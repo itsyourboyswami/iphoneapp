@@ -1,0 +1,26 @@
+# Builds the iPhone app on GitHub's Mac computers. The result, RGBMix.ipa, is at the bottom of the finished run's page.
+name: Build iPhone app
+on: { push: {}, workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for iPhone
+        run: |
+          set -o pipefail
+          xcodebuild -project RGBMix.xcodeproj -target RGBMix -configuration Release -sdk iphoneos ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" build 2>&1 | tee build.log | grep -E "error:|warning: .*(core|App)|BUILD" || { tail -60 build.log; exit 1; }
+          mkdir Payload; cp -R build/Release-iphoneos/RGBMix.app Payload/; zip -qry RGBMix.ipa Payload; ls -l RGBMix.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: RGBMix-iPhone, path: RGBMix.ipa }
+      - name: Try it in the iPhone simulator
+        continue-on-error: true
+        run: |
+          xcodebuild -project RGBMix.xcodeproj -target RGBMix -configuration Release -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/sim" build > sim.log 2>&1 || { grep error: sim.log; exit 1; }
+          D=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[5-9]" | grep -oE "[0-9A-F-]{36}"); xcrun simctl boot "$D"; xcrun simctl bootstatus "$D"
+          xcrun simctl install "$D" sim/Release-iphonesimulator/RGBMix.app; xcrun simctl privacy "$D" grant photos com.pankajkc.rgbmix; xcrun simctl launch "$D" com.pankajkc.rgbmix; sleep 12; xcrun simctl io "$D" screenshot first-screen.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: logs-and-screenshot, path: "*.log\nfirst-screen.png", if-no-files-found: ignore }
